@@ -120,7 +120,8 @@ void initCommandsStore()
   commands->length = 0;
 }
 
-on_message_t socket_message_callback(CommandResponse * response, uint8_t * data, char * clientIp) {
+void socket_message_callback(void * responsePayload, void * data, char * clientIp) {
+  CommandResponse * response = (CommandResponse *) responsePayload;
   unsigned short int index = 0;
   short int res = -1;
   char logMessage[2048];
@@ -128,14 +129,14 @@ on_message_t socket_message_callback(CommandResponse * response, uint8_t * data,
   struct Event *payload = malloc(sizeof(struct Event));
   if (payload == NULL) {
     fprintf(stderr, "Unable to allocate memory for Event: %s\n", strerror(errno));
-    return (void *) -1;
+    return;
   }
 
   payload->deviceIp = malloc(16 * sizeof(char));
   if (payload->deviceIp == NULL) {
     fprintf(stderr, "Unable to allocate memory for Event device ip: %s\n", strerror(errno));
     free(payload);
-    return (void *) -1;
+    return;
   }
 
   payload->data = malloc(sizeof(EventInfo));
@@ -143,7 +144,7 @@ on_message_t socket_message_callback(CommandResponse * response, uint8_t * data,
     fprintf(stderr, "Unable to allocate memory for crypto session: %s\n", strerror(errno));
     free(payload->deviceIp);
     free(payload);
-    return (void *) -1;
+    return;
   }
 
   CryptoSession * crypto = malloc(sizeof(CryptoSession));
@@ -153,7 +154,7 @@ on_message_t socket_message_callback(CommandResponse * response, uint8_t * data,
     free(payload->deviceIp);
     free(payload->data);
     free(payload);
-    return (void *) -1;
+    return;
   }
 
   Events * events = dozor_unpackV2(crypto, data, appConfig.pinCode);
@@ -212,7 +213,7 @@ on_message_t socket_message_callback(CommandResponse * response, uint8_t * data,
       prettyLogger(LOG_LEVEL_DEBUG, "-", "Unable to encrypt command! Freeing memory...completed. Exiting...");
     
       fprintf(stderr, "Unable to encrypt command!\n");
-      return (void *) -1;
+      return;
     }
   } else {
     snprintf(logMessage, sizeof(logMessage), "Unable to unpack events! Error code - %d. Freeing memory...", events->errorCode);
@@ -226,15 +227,13 @@ on_message_t socket_message_callback(CommandResponse * response, uint8_t * data,
 
     prettyLogger(LOG_LEVEL_DEBUG, "-", "Unable to unpack events! Freeing memory...completed. Exiting...");
     
-    return (void *) events->errorCode;
+    return;
   }
 
 
   prettyLogger(LOG_LEVEL_DEBUG, "-", "Freeing crypto...");
   free(crypto);
   prettyLogger(LOG_LEVEL_DEBUG, "-", "Freeing crypto...completed. Exiting...");
-
-  return (void *) 0;
 }
 
 void * mqtt_message_callback(struct mosquitto *mosq, void *obj, const struct mosquitto_message *message)
