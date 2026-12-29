@@ -24,6 +24,7 @@
 #include <errno.h>
 #include <string.h>
 #include <sys/types.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -32,8 +33,22 @@
 #include "logger.h"
 
 pthread_t ServiceThreadId;
-pthread_t connectionWorkers[MAX_CONN] = {0};
-volatile unsigned int socketExitRequested = 0;
+
+typedef enum {
+  WORKER_FREE,
+  WORKER_RUNNING,
+  // completed, but still has to be joined to release its resources
+  WORKER_DONE
+} WorkerState;
+
+typedef struct {
+  pthread_t thread;
+  WorkerState state;
+} ConnectionWorker;
+
+// Guarded by GlobaSocketLock
+static ConnectionWorker connectionWorkers[MAX_CONN];
+static atomic_bool socketExitRequested = false;
 pthread_mutex_t GlobaSocketLock;
 
 void log_incoming_data(const char *clientIp, uint8_t *data, int data_length) {
@@ -54,6 +69,49 @@ void log_incoming_data(const char *clientIp, uint8_t *data, int data_length) {
     prettyLogger(LOG_LEVEL_DEBUG, clientIp, logMessage);
 }
 
+static void setWorkerState(int workerId, WorkerState state) {
+  pthread_mutex_lock(&GlobaSocketLock);
+  connectionWorkers[workerId].state = state;
+  pthread_mutex_unlock(&GlobaSocketLock);
+}
+
+static WorkerState getWorkerState(int workerId) {
+  pthread_mutex_lock(&GlobaSocketLock);
+  WorkerState state = connectionWorkers[workerId].state;
+  pthread_mutex_unlock(&GlobaSocketLock);
+  return state;
+}
+
+// Release completed workers. Returns free slot or -1
+static int getAvailableSlot() {
+  int availableSlot = -1;
+
+  for (int j = 0; j < MAX_CONN; j++) {
+    WorkerState state = getWorkerState(j);
+
+    if (state == WORKER_DONE) {
+      pthread_join(connectionWorkers[j].thread, NULL);
+      setWorkerState(j, WORKER_FREE);
+      state = WORKER_FREE;
+    }
+
+    if (state == WORKER_FREE && availableSlot < 0) {
+      availableSlot = j;
+    }
+  }
+
+  return availableSlot;
+}
+
+// Should be called on every exit from the worker, otherwise its slot is lost
+static void finishConnection(struct ConnectionPayload * connInfo) {
+  int workerId = connInfo->workerId;
+
+  close(connInfo->sockfd);
+  free(connInfo);
+  setWorkerState(workerId, WORKER_DONE);
+}
+
 void * connectionCb(void * payload) {
   struct ConnectionPayload * connInfo = (struct ConnectionPayload *) payload;
   uint8_t data[BUFFERSIZE];
@@ -63,9 +121,7 @@ void * connectionCb(void * payload) {
   int c = read(connInfo->sockfd, &data, BUFFERSIZE);
   if (c < 0) {
     fprintf(stderr, "ERROR reading from socket: %s\n", strerror(errno));
-    close(connInfo->sockfd);
-    free(connInfo);
-    pthread_exit(NULL);
+    finishConnection(connInfo);
     return NULL;
   }
   
@@ -74,9 +130,7 @@ void * connectionCb(void * payload) {
   responsePayload = malloc(sizeof(CommandResponse));
   if (responsePayload == NULL) {
     fprintf(stderr, "Unable to allocate memory for CommandResponse: %s\n", strerror(errno));
-    close(connInfo->sockfd);
-    free(connInfo);
-    pthread_exit(NULL);
+    finishConnection(connInfo);
     return NULL;
   }
 
@@ -97,9 +151,7 @@ void * connectionCb(void * payload) {
       if (n < 0) {
         free(responsePayload);
         fprintf(stderr, "Socket send failed: %s\n", strerror(errno));
-        close(connInfo->sockfd);
-        free(connInfo);
-        pthread_exit(NULL);
+        finishConnection(connInfo);
         return NULL;
       }
       ptr += 1;
@@ -110,18 +162,12 @@ void * connectionCb(void * payload) {
   }
 
   free(responsePayload);
-  close(connInfo->sockfd);
-
-  pthread_mutex_lock(&GlobaSocketLock);
-  connectionWorkers[connInfo->workerId] = 0;
-  pthread_mutex_unlock(&GlobaSocketLock);
-  
   snprintf(logMessage, sizeof(logMessage), "%s closed", connInfo->clientIp);
   prettyLogger(LOG_LEVEL_DEBUG, "TCP", logMessage);   
   
-  free(connInfo);
+  finishConnection(connInfo);
 
-  pthread_exit(NULL);
+  return NULL;
 }
 
 void * startSocketListener(void * args) {
@@ -181,13 +227,7 @@ void * startSocketListener(void * args) {
 
   while(!socketExitRequested)
   {
-    int availableSlot = -1;
-    for (int j = 0; j < MAX_CONN; j++) {
-        if (connectionWorkers[j] == 0) {
-            availableSlot = j;
-            break;
-        }
-    }
+    int availableSlot = getAvailableSlot();
 
     if (availableSlot >= 0) {
         // wait with timeout to be able to handle exit request
@@ -227,11 +267,13 @@ void * startSocketListener(void * args) {
         payload->workerId = availableSlot;
 
         pthread_mutex_lock(&GlobaSocketLock);
-        if (pthread_create(&connectionWorkers[availableSlot], NULL, connectionCb, (void *) payload) != 0) {
+        rc = pthread_create(&connectionWorkers[availableSlot].thread, NULL, connectionCb, (void *) payload);
+        if (rc == 0) {
+          connectionWorkers[availableSlot].state = WORKER_RUNNING;
+        } else {
+          fprintf(stderr, "Connection workers init failed: %s\n", strerror(rc));
+          close(newsockfd);
           free(payload);
-          connectionWorkers[availableSlot] = 0;
-          fprintf(stderr, "Connection workers init failed: %s\n", strerror(errno));
-          pthread_exit(NULL);
         }
         pthread_mutex_unlock(&GlobaSocketLock);
 
@@ -243,18 +285,11 @@ void * startSocketListener(void * args) {
 
   prettyLogger(LOG_LEVEL_INFO, "TCP", "Closing client connections...");
   for (int j = 0; j < MAX_CONN; j++) {
-    // the worker clears its slot on completion
-    pthread_mutex_lock(&GlobaSocketLock);
-    pthread_t worker = connectionWorkers[j];
-    pthread_mutex_unlock(&GlobaSocketLock);
-
-    if (worker) {
-      pthread_cancel(worker);
-      pthread_join(worker, NULL);
-
-      pthread_mutex_lock(&GlobaSocketLock);
-      connectionWorkers[j] = 0;
-      pthread_mutex_unlock(&GlobaSocketLock);
+    if (getWorkerState(j) != WORKER_FREE) {
+      // has no effect on completed workers
+      pthread_cancel(connectionWorkers[j].thread);
+      pthread_join(connectionWorkers[j].thread, NULL);
+      setWorkerState(j, WORKER_FREE);
     }
   }
   prettyLogger(LOG_LEVEL_INFO, "TCP", "Client connections closed.");
@@ -274,7 +309,7 @@ void startSocketService(struct SocketConfig * config) {
 }
 
 void stopSocketService() {
-  socketExitRequested = 1;
+  socketExitRequested = true;
 
   if (ServiceThreadId) {
     pthread_join(ServiceThreadId, NULL);
