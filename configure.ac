@@ -37,6 +37,7 @@ AC_CONFIG_FILES([
   libdozor/Makefile
   liblogger/Makefile
   tools/Makefile
+  test/Makefile
   Makefile
 ])
 AC_CONFIG_MACRO_DIRS([m4])

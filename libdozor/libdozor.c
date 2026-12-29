@@ -59,6 +59,11 @@ Events * dozor_unpackV2(CryptoSession * crypto, uint8_t * raw, char * pinCode)
   memcpy(&packet, raw, BUFFERSIZE);
 
   msgLength = strtol(packet.data.aLength, 0, 10) + 4;
+  if (msgLength < DEVICE_MESSAGE_LENGTH)
+  {
+    events->errorCode = ERROR_MESSAGE_TOO_SHORT;
+    return events;
+  }
   
   short int initError = initializeDozorCrypto(
     crypto,
@@ -114,7 +119,7 @@ Events * dozor_unpackV2(CryptoSession * crypto, uint8_t * raw, char * pinCode)
     if (eventInfo == NULL)
     {
       fprintf(stderr, "Unable to allocate memory for event info structure: %s\n", strerror(errno));
-      return HANDLER_UNABLE_TO_ALLOCATE_MEMORY_REPORT;
+      return NULL;
     }
 
     memset(eventInfo, 0, sizeof(EventInfo));
@@ -140,7 +145,7 @@ Events * dozor_unpackV2(CryptoSession * crypto, uint8_t * raw, char * pinCode)
     if (eventInfo == NULL)
     {
       fprintf(stderr, "Unable to allocate memory for event info structure: %s\n", strerror(errno));
-      return HANDLER_UNABLE_TO_ALLOCATE_MEMORY_REPORT;
+      return NULL;
     }
 
     memset(eventInfo, 0, sizeof(EventInfo));

@@ -56,7 +56,9 @@ struct closed {
   uint8_t extra_value;
 };
 ```
-Примечательно, что для получения уровня напряжения нужно значение в сообщении поделить на 10. Channel 0x0 - Ethernet
+Уровень напряжения вычисляется делением значения в сообщении на 10. Channel 0x0 - Ethernet
+
+> **Внимание:** коэффициент для напряжения не подтвержден измерениями. Например, обычное значение `B2` (178) дает 17.8 В, хотя реальное напряжение может быть около 12.8 В. Используйте поле `voltage` для отслеживания изменений, а не как точное значение в вольтах. Исходное значение - третий байт поля `data` в heartbeat-сообщении. То же относится к значениям напряжения в событиях питания (0x1d-0x20).
 
 ## Формат сообщения к устройству
 ```c
@@ -73,6 +75,7 @@ struct message {
 ## Классификатор событий
 #|Event Type ID|Event Type|Event Scope|Description|
 :---:|:---:|:---:|:---:|---|
+0|0x0|ScheduledReport|CommonEvent|Ежедневный отчет по расписанию|
 1|0x1|DeviceConfiguration|ConfigurationEvent|Конфигурация устройства|
 2|0x2|ManualReset|CommonEvent|Выполнен ручной сброс системы|
 3|0x3|ZoneDisarm|ZoneEvent|Зона «Х» снята с охраны|
@@ -186,13 +189,28 @@ struct message {
 |67|66|9
 |68|67|78
 
+## Нераспознанные события
+Все известные типы событий, их длина и название описаны в одной таблице - `libdozor/event-types.c`. Для типов 0x40-0x43 известна только длина, они публикуются как `UnknownEvent-0x40` и т.д.
+
+Если тип события неизвестен (0x44 и выше) или пакет закончился раньше события, то определить начало следующего события невозможно. Остаток пакета публикуется одним сообщением в топик `/nightshift/sites/%d/events`:
+```json
+{"site":1,"typeId":68,"timestamp":"","data":"44010203","event":"UnknownEvent-0x44","scope":"Common","reason":"unknown_type","offset":6,"length":4,"truncated":false}
+```
+* data - необработанные данные, начиная с типа события (не более 80 байт)
+* reason - `unknown_type` (неизвестный тип) или `incomplete` (неполные данные)
+* offset - позиция в блоке событий пакета
+* length - полная длина остатка в байтах
+* truncated - `true`, если в data попали не все данные. Полностью данные выводятся в лог с уровнем WARN
+
+Чтобы сообщить о неизвестном событии, приложите строки лога `Unknown event type` или `Incomplete event`, а также опишите, что происходило с прибором в этот момент. Не публикуйте ключ связи.
+
 ## Адреса данных для событий
 Данные обычно лежат в адресе "0". Приведена таблица для типов событий, использующих иные адреса
 #|Event Type ID|Event Type|Address|Description|
 :---:|:---:|:---:|:---:|---|
 1|0x1|DeviceConfiguration|0 - минорная версия прошивки, 1 - мажорная версия|применить операцию AND 0x7 к мажорной версии
 16|0x10|FallbackPowerRecovered||значение напряжения в вольтах
-27|0x1b|UserAuth|3|ИД пользователя
+27|0x1b|UserAuth|0|ИД пользователя
 29|0x1d|FallbackPowerFailed||значение напряжения в вольтах
 30|0x1e|FailbackPowerActivated||значение напряжения в вольтах
 31|0x1f|MainPowerFail||значение напряжения в вольтах
@@ -270,8 +288,9 @@ Result ID|Result Name
 ```
 * /nightshift/sites/%d/notify - heartbeat-события от устройства
 ```
-{"agentID": "80d7be61-d81d-4aac-9012-6729b6392a89", "message": {"deviceIp":"127.0.0.1","received":"Wed Jul 22 09:35:24 2020","payload":{ "site":1,"typeId":null,"event":"KeepAliveEvent","scope":"KeepAlive","channel":0,"sim":0,"voltage":17.00,"signal":0,"extraId":1,"extraValue":20,"data":"0000B2401400"}}}
+{"agentID": "80d7be61-d81d-4aac-9012-6729b6392a89", "message": {"deviceIp":"127.0.0.1","received":"Wed Jul 22 09:35:24 2020","payload":{ "site":1,"typeId":null,"event":"KeepAliveEvent","scope":"KeepAlive","channel":0,"sim":0,"voltage":17.80,"signal":0,"extraId":1,"extraValue":20,"temperature":20,"data":"0000B2401400"}}}
 ```
+Поле `temperature` содержит температуру в гр.Цельсия, если `extraId` равен 1. В остальных сообщениях прибор температуру не передает, и значение поля - `null`.
 * /nightshift/sites/%d/commandresults - результат выполнения команды
 * /nightshift/sites/%d/disconnnected - топик для публикации MQTT WILL сообщения
 
@@ -282,6 +301,7 @@ Result ID|Result Name
 ## Типы сообщений с привязкой к топику
 #|Event Type ID|Event Type|Event Scope|Topic|
 :---:|:---:|:---:|:---:|---|
+0|0x0|ScheduledReport|CommonEvent|/nightshift/sites/%d/events|
 1|0x1|DeviceConfiguration|ConfigurationEvent|/nightshift/sites/%d/events|
 2|0x2|ManualReset|CommonEvent|/nightshift/sites/%d/events|
 3|0x3|ZoneDisarm|ZoneEvent|/nightshift/sites/%d/zones/%d/events|
