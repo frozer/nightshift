@@ -18,6 +18,7 @@
 #define SOCKET_SERVER_CONFIG_H
 
 #define MAX_CONN 5
+#define ACCEPT_TIMEOUT_MS 500
 
 typedef void (*on_message_t)(void *responsePayload, void *data, char *clientIp);
 

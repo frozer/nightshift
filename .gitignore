@@ -19,6 +19,9 @@ stamp-h1
 dozord/dozord
 tools/parser
 test/test_events
+test/test_shutdown
+test/test_connections
+.dirstamp
 test/*.log
 test/*.trs
 configure.in
