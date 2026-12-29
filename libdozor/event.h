@@ -22,10 +22,9 @@
 #include "dozor-crypto.h"
 #include "utils.h"
 
-#define EVENT_COUNT 64
 #define EVENT_TIMESTAMP_LENGTH 25
-#define MAX_EVENT_NAME_LENGTH 25
-#define MAX_SECTION_LENGTH 22 // like, "[1, 2, 3, 4, 5, 7, 8]"
+#define MAX_EVENT_NAME_LENGTH 32
+#define MAX_SECTION_LENGTH 25 // "[1, 2, 3, 4, 5, 6, 7, 8]" and terminator
 #define COMMAND_RESULT_COUNT 8
 #define MAX_COMMAND_RESULT_NAME_LENGTH 32
 #define COMMON_EVENT_SCOPE "Common"
@@ -39,6 +38,8 @@
 #define COMMAND_RESULT_DATA_POSITION 4
 #define VERSION_DATA_POSITION 1
 #define VERSION_MASK 0x7
+// DeviceInfo.extra_index value, when extra_value contains temperature
+#define EXTRA_INDEX_TEMPERATURE 1
 
 #define ENUM_EVENT_TYPE_COMMONEVENT 1
 #define ENUM_EVENT_TYPE_KEEPALIVE 2
@@ -54,7 +55,7 @@ typedef struct {
   // ENUM_EVENT_TYPE_*
   unsigned int eventType;
   // Event source id depends on event type, might be - zone, section, user
-  char sourceId[4];
+  char sourceId[5];
   unsigned int siteId;
 } EventInfo;
 
@@ -73,14 +74,4 @@ typedef struct EVENTS {
 
 void getKeepAliveEvent(EventInfo* eventInfo, uint8_t site, DeviceInfo* info);
 void convertDeviceEventToCommon(EventInfo* eventInfo, uint8_t site, DeviceEvent* deviceEvent);
-static char * getFirmwareVersionEventData(uint8_t type, uint8_t * data, uint8_t len);
-static char * getCommandEventData(uint8_t type, uint8_t * data, uint8_t len);
-static char * getReportEventData(uint8_t type, uint8_t * data, uint8_t len);
-static char * getAuthEventData(uint8_t type, uint8_t * data, uint8_t len);
-static char * getSecurityEventData(uint8_t type, uint8_t * data, uint8_t len);
-static char * getCommonEventData(uint8_t type, uint8_t * data, uint8_t len, char * scope);
-static char * getZoneEventData(uint8_t type, uint8_t * data, uint8_t len);
-static char * getSectionEventData(uint8_t type, uint8_t * data, uint8_t len);
-static char * getData(uint8_t * data, uint8_t index, uint8_t len);
-static char * getEventNameByType(uint8_t type);
 #endif

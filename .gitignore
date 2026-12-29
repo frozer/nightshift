@@ -18,6 +18,9 @@ stamp-h1
 *.tar.gz
 dozord/dozord
 tools/parser
+test/test_events
+test/*.log
+test/*.trs
 configure.in
 .aider*
 configure

@@ -64,10 +64,10 @@ void * connectionCb(void * payload) {
     close(connInfo->sockfd);
     free(connInfo);
     pthread_exit(NULL);
-    return -1;
+    return NULL;
   }
   
-  log_incoming_data(&connInfo->clientIp, (uint8_t *)data, c);
+  log_incoming_data(connInfo->clientIp, (uint8_t *)data, c);
 
   responsePayload = malloc(sizeof(CommandResponse));
   if (responsePayload == NULL) {
@@ -75,13 +75,13 @@ void * connectionCb(void * payload) {
     close(connInfo->sockfd);
     free(connInfo);
     pthread_exit(NULL);
-    return -1;
+    return NULL;
   }
 
   responsePayload->responseLength = 0;
   
   // @todo handle return value, -1 - error
-  connInfo->on_message(responsePayload, data, &connInfo->clientIp);
+  connInfo->on_message(responsePayload, data, connInfo->clientIp);
 
   if (responsePayload->responseLength > 0) {
     int n = 0;
@@ -98,7 +98,7 @@ void * connectionCb(void * payload) {
         close(connInfo->sockfd);
         free(connInfo);
         pthread_exit(NULL);
-        return -1;
+        return NULL;
       }
       ptr += 1;
       written += n;
@@ -184,7 +184,7 @@ void * startSocketListener(void * args) {
         struct ConnectionPayload *payload = malloc(sizeof(struct ConnectionPayload));
         if (payload == NULL) {
             fprintf(stderr, "Memory allocation failed\n");
-            pthread_exit(-1);
+            pthread_exit(NULL);
         }
 
         // Accept the data packet from client and verification
@@ -210,7 +210,7 @@ void * startSocketListener(void * args) {
           free(payload);
           connectionWorkers[availableSlot] = 0;
           fprintf(stderr, "Connection workers init failed: %s\n", strerror(errno));
-          pthread_exit(-1);
+          pthread_exit(NULL);
         }
         pthread_mutex_unlock(&GlobaSocketLock);
 

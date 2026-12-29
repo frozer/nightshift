@@ -27,7 +27,7 @@ short int initializeDozorCrypto(CryptoSession * crypto,
   const size_t dataLength
   )
 {
-  wchar_t key[strlen(userKey)];
+  wchar_t key[strlen(userKey) + 1];
   union PKEY seededKey;
   uint32_t seed;
   uint8_t site;
@@ -94,7 +94,6 @@ short int getReport(DozorReport * report, CryptoSession * crypto, const unsigned
   // convert data to struct
   memcpy(&message.opened, &data[0], sizeof(message.opened));
   memcpy(&message.opened.seed, &data[SEED], sizeof(message.opened.seed));
-  memcpy(&message.closed.raw, &data[CLOSED_START], sizeof(message.closed.raw));
 
   actualDataLength = strtol(message.opened.alength, 0, 10);
   closedLength = actualDataLength - SEED;
@@ -104,6 +103,13 @@ short int getReport(DozorReport * report, CryptoSession * crypto, const unsigned
     logger(LOG_LEVEL_ERROR, "dozor-crypto(getReport)", "Incoming message length not equal calculated length (%ld != %d)", actualDataLength, dataLength - DEVICE_MESSAGE_LENGTH != actualDataLength);
     
     return ERROR_LENGTH_MISMATCH;
+  }
+
+  // device info and two tail bytes are always present
+  if (closedLength < (long int) sizeof(DeviceInfo) + 2)
+  {
+    logger(LOG_LEVEL_ERROR, "dozor-crypto(getReport)", "Incoming message too short - %ld", actualDataLength);
+    return ERROR_MESSAGE_TOO_SHORT;
   }
 
   if (message.opened.magic != MAGIC_MESSAGE_START_FLAG)
@@ -119,6 +125,8 @@ short int getReport(DozorReport * report, CryptoSession * crypto, const unsigned
   logger(LOG_LEVEL_DEBUG, "dozor-crypto(getReport)", "Site - %d", message.opened.site);
   logger(LOG_LEVEL_DEBUG, "dozor-crypto(getReport)", "Seed - 0x%x", message.opened.seed);
 
+  // closedLength can't exceed 993, as the declared length has 3 digits only
+  memcpy(&message.closed.raw, &data[CLOSED_START], closedLength);
   codec((unsigned char*) &message.closed, crypto, closedLength);
 
   // check is decryption correct - last two bytes should be 0x21

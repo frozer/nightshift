@@ -16,100 +16,89 @@
 */
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <inttypes.h>
-#include <errno.h>
 #include "liblogger.h"
 #include "device-event.h"
+#include "event-types.h"
 
-static const unsigned char MSGDATASIZE[68] = {
-  // 0 - 4 
-  0, 2, 2, 1, 1,
-  // 5 - 9
-  1, 1, 1, 1, 1, 
-  // 10 - 14
-  1, 1, 1, 1, 1,
-  // 15 - 19
-  1, 1, 4, 0, 0,
-  // 20 - 24
-  0, 1, 1, 0, 0,
-  // 25 - 29
-  0, 1, 1, 1, 1,
-  // 30 - 34
-  1, 1, 1, 0, 2,
-  // 35 - 39
-  2, 4, 4, 0, 16,
-  // 40 - 44
-  1, 0, 17, 1, 1,
-  // 45 - 49
-  1, 1, 1, 1, 1,
-  // 50 - 54
-  1, 1, 1, 1, 1,
-  // 55 - 59
-  1, 1, 4, 4, 1,
-  // 60 - 64
-  1, 1, 1, 5, 3,
-  // 65 - 68
-  37, 4, 73 };
+#define LOG_CHUNK_SIZE 64
 
-static void getDeviceEvent(DeviceEvent * deviceEvent, const uint8_t * raw, unsigned short int eventDataSize)
+static void logRawBytes(LogLevel level, const char * title, const uint8_t * raw, long int length, long int offset)
 {
-  deviceEvent->type = raw[0];
-  deviceEvent->dataLength = eventDataSize;
+  char hexStr[LOG_CHUNK_SIZE * 2 + 1];
+  long int position;
 
-  memcpy(&deviceEvent->time, &raw[1], sizeof(deviceEvent->time));
-  memcpy(&deviceEvent->data, &raw[MESSAGE_ALIGN_SIZE], (size_t) eventDataSize);
+  for (position = 0; position < length; position += LOG_CHUNK_SIZE)
+  {
+    long int chunk = length - position;
+    if (chunk > LOG_CHUNK_SIZE)
+    {
+      chunk = LOG_CHUNK_SIZE;
+    }
+
+    blobToHexStr(hexStr, &raw[position], chunk);
+    logger(level, "device-event(getDeviceEvents)", "%s, event id 0x%x, offset %ld: %s", title, raw[0], offset + position, hexStr);
+  }
+}
+
+static void getUnparsedEvent(DeviceEvent * deviceEvent, const uint8_t * raw, long int length)
+{
+  deviceEvent->dataLength = length > MAX_DEVICE_EVENT_DATA_SIZE ? MAX_DEVICE_EVENT_DATA_SIZE : length;
+  deviceEvent->rawLength = length;
+  memcpy(deviceEvent->data, raw, deviceEvent->dataLength);
 }
 
 unsigned short int getDeviceEvents(const uint8_t * raw, long int bufSize, DeviceEvent events[])
 {
-  long int totalLength = bufSize;
-  unsigned short int index = 0; 
-  unsigned short int eventSize = 0;
+  long int offset = 0;
   unsigned short int eventCount = 0;
-  unsigned short int dataIndex = 0;
 
-  DeviceEvent * deviceEvent = malloc(sizeof(DeviceEvent));
-
-  if (deviceEvent == NULL)
+  if (bufSize <= 0)
   {
-    fprintf(stderr, "***device-event.c: Unable to allocate memory for device event: %s\n", strerror(errno));
+    logger(LOG_LEVEL_DEBUG, "device-event(getDeviceEvents)", "No events");
     return 0;
   }
 
-  memset(deviceEvent, 0, sizeof(DeviceEvent));
-  
-  if (bufSize == 0)
+  while (offset < bufSize && eventCount < MAX_EVENTS_PER_PACKET)
   {
-    logger(LOG_LEVEL_DEBUG, "device-event(getDeviceEvents)", "No events\n");
-    
-    free(deviceEvent);
-    return 0;
-  }
+    const uint8_t * current = &raw[offset];
+    const long int remaining = bufSize - offset;
+    const EventType * eventType = getEventType(current[0]);
+    DeviceEvent * deviceEvent = &events[eventCount];
 
-  while (totalLength > 0)
-  {
-    eventSize = MSGDATASIZE[raw[index]] + MESSAGE_ALIGN_SIZE;
-
-    char *hexStr = (char *)malloc(eventSize * 2 + 1);
-    if (hexStr) {
-        
-      blobToHexStr(hexStr, &raw[index], eventSize);
-
-      logger(LOG_LEVEL_DEBUG, "device-event(getDeviceEvents)", "[%d] event id 0x%x: %s", eventCount, raw[index], hexStr);
-
-      free(hexStr);
-    }
-    
-    getDeviceEvent(deviceEvent, &raw[index], MSGDATASIZE[raw[index]]);
-    memcpy(&events[eventCount], deviceEvent, sizeof(DeviceEvent));
-
+    memset(deviceEvent, 0, sizeof(DeviceEvent));
+    deviceEvent->type = current[0];
+    deviceEvent->offset = offset;
     eventCount += 1;
-    index = index + eventSize;
-    totalLength = totalLength - eventSize;
+
+    // Position of the next event can't be found in both cases, so keep the rest as is
+    if (eventType == NULL)
+    {
+      deviceEvent->status = EVENT_UNKNOWN_TYPE;
+      getUnparsedEvent(deviceEvent, current, remaining);
+      logRawBytes(LOG_LEVEL_WARN, "Unknown event type", current, remaining, offset);
+      break;
+    }
+
+    if (remaining < MESSAGE_ALIGN_SIZE + eventType->dataSize)
+    {
+      deviceEvent->status = EVENT_INCOMPLETE;
+      getUnparsedEvent(deviceEvent, current, remaining);
+      logRawBytes(LOG_LEVEL_WARN, "Incomplete event", current, remaining, offset);
+      break;
+    }
+
+    deviceEvent->status = EVENT_OK;
+    deviceEvent->dataLength = eventType->dataSize;
+    deviceEvent->rawLength = MESSAGE_ALIGN_SIZE + eventType->dataSize;
+    memcpy(&deviceEvent->time, &current[1], sizeof(deviceEvent->time));
+    memcpy(deviceEvent->data, &current[MESSAGE_ALIGN_SIZE], eventType->dataSize);
+
+    logRawBytes(LOG_LEVEL_DEBUG, "Event", current, deviceEvent->rawLength, offset);
+
+    offset += deviceEvent->rawLength;
   }
 
-  free(deviceEvent);
   return eventCount;
 }

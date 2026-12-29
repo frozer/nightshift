@@ -1,5 +1,5 @@
 AUTOMAKE_OPTIONS = foreign
-SUBDIRS = liblogger libdozor dozord tools
+SUBDIRS = liblogger libdozor dozord tools test
 DISTDIR = $(top_builddir)/dist
 ACLOCAL_AMFLAGS = -I m4
 

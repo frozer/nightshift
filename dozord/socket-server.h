@@ -28,7 +28,7 @@ struct SocketConfig {
 
 struct ConnectionPayload {
   int sockfd;
-  char * clientIp[16];
+  char clientIp[16];
   on_message_t on_message;
   unsigned short int workerId;
 };
