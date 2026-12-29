@@ -25,13 +25,15 @@
 #include <string.h>
 #include <sys/types.h>
 #include <stdbool.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <dozor.h>
 #include "socket-server.h"
 #include "logger.h"
 
 pthread_t ServiceThreadId;
 pthread_t connectionWorkers[MAX_CONN] = {0};
-unsigned int socketExitRequested = 0;
+volatile unsigned int socketExitRequested = 0;
 pthread_mutex_t GlobaSocketLock;
 
 void log_incoming_data(const char *clientIp, uint8_t *data, int data_length) {
@@ -167,6 +169,13 @@ void * startSocketListener(void * args) {
 		exit(-1); 
 	}
 
+  // accept() shouldn't block if the client is gone after poll()
+  if (fcntl(sockfd, F_SETFL, fcntl(sockfd, F_GETFL, 0) | O_NONBLOCK) == -1)
+  {
+    fprintf(stderr, "Socket options setup failed: %s\n", strerror(errno));
+    exit(-1);
+  }
+
   snprintf(logMessage, sizeof(logMessage), "Listen *:%d", socketConfig->port);
   prettyLogger(LOG_LEVEL_INFO, "TCP", logMessage);
 
@@ -181,6 +190,13 @@ void * startSocketListener(void * args) {
     }
 
     if (availableSlot >= 0) {
+        // wait with timeout to be able to handle exit request
+        struct pollfd listener = { .fd = sockfd, .events = POLLIN };
+        rc = poll(&listener, 1, ACCEPT_TIMEOUT_MS);
+        if (rc == 0 || (rc < 0 && errno == EINTR)) {
+          continue;
+        }
+
         struct ConnectionPayload *payload = malloc(sizeof(struct ConnectionPayload));
         if (payload == NULL) {
             fprintf(stderr, "Memory allocation failed\n");
@@ -192,6 +208,11 @@ void * startSocketListener(void * args) {
         newsockfd = accept(sockfd, (struct sockaddr *) &cli, &len);
 
         if (newsockfd < 0) { 
+          if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR || errno == ECONNABORTED) {
+            free(payload);
+            continue;
+          }
+
           fprintf(stderr, "Server accept failed: %s\n", strerror(errno));
           free(payload);
           pthread_exit(NULL);
@@ -222,9 +243,14 @@ void * startSocketListener(void * args) {
 
   prettyLogger(LOG_LEVEL_INFO, "TCP", "Closing client connections...");
   for (int j = 0; j < MAX_CONN; j++) {
-    if (connectionWorkers[j]) {
-      pthread_cancel(connectionWorkers[j]);
-      pthread_join(connectionWorkers[j], NULL);
+    // the worker clears its slot on completion
+    pthread_mutex_lock(&GlobaSocketLock);
+    pthread_t worker = connectionWorkers[j];
+    pthread_mutex_unlock(&GlobaSocketLock);
+
+    if (worker) {
+      pthread_cancel(worker);
+      pthread_join(worker, NULL);
 
       pthread_mutex_lock(&GlobaSocketLock);
       connectionWorkers[j] = 0;

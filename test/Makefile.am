@@ -1,9 +1,14 @@
-AUTOMAKE_OPTIONS = foreign
-check_PROGRAMS = test_events
+AUTOMAKE_OPTIONS = foreign subdir-objects
+check_PROGRAMS = test_events test_shutdown
 TESTS = $(check_PROGRAMS)
 
 test_events_SOURCES = test_events.c expected-events.inc
 test_events_LDADD = $(top_builddir)/libdozor/libdozor.la $(top_builddir)/liblogger/liblogger.la
 test_events_CPPFLAGS = -I$(top_srcdir)/liblogger -I$(top_srcdir)/libdozor
+
+test_shutdown_SOURCES = test_shutdown.c ../dozord/socket-server.c ../dozord/logger.c
+test_shutdown_LDADD = $(test_events_LDADD) -lpthread
+test_shutdown_CPPFLAGS = $(test_events_CPPFLAGS) -I$(top_srcdir)/dozord
+test_shutdown_CFLAGS = -pthread
 
 EXTRA_DIST = tcp_client.c
